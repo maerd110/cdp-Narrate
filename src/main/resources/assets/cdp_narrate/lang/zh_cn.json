@@ -1,0 +1,24 @@
+{
+  "screen.cdp_narrate.join": "作为解说加入房间",
+  "screen.cdp_narrate.leave": "退出解说席",
+  "screen.cdp_narrate.seat": "解说席",
+  "screen.cdp_narrate.empty": "暂无解说",
+  "message.cdp_narrate.leave_before_join": "请先退出解说席，再加入比赛队伍。",
+  "key.categories.cdp_narrate": "CDP 解说席",
+  "key.cdp_narrate.team": "切换观察队伍",
+  "key.cdp_narrate.free": "切换自由视角",
+  "key.cdp_narrate.leave": "退出解说席",
+  "hud.cdp_narrate.map": "战术地图",
+  "hud.cdp_narrate.map_loading": "正在绘制地图",
+  "hud.cdp_narrate.streak": "连杀",
+  "hud.cdp_narrate.deaths": "死亡",
+  "hud.cdp_narrate.primary": "主武器",
+  "hud.cdp_narrate.secondary": "副武器",
+  "hud.cdp_narrate.next": "右键 换人",
+  "hud.cdp_narrate.team": "%s 切队",
+  "hud.cdp_narrate.free": "%s 自由视角",
+  "hud.cdp_narrate.return": "%s 返回选手",
+  "hud.cdp_narrate.leave": "%s 退出",
+  "hud.cdp_narrate.free_camera": "自由视角"
+}
+

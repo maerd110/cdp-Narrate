@@ -1,0 +1,51 @@
+plugins {
+    id 'net.minecraftforge.gradle' version '6.0.54'
+    id 'org.parchmentmc.librarian.forgegradle' version '1.2.0.7-dev-SNAPSHOT'
+}
+
+group = 'com.cdp.narrate'
+version = '1.0.2'
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+minecraft {
+    mappings channel: 'parchment', version: '2023.09.03-1.20.1'
+    runs {
+        server {
+            workingDirectory file(findProperty('narrateRunDirectory') ?: 'run')
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile', layout.buildDirectory.file('createSrgToMcp/output.srg').get().asFile.absolutePath
+            args '--nogui'
+            mods { cdp_narrate { source sourceSets.main } }
+        }
+    }
+}
+
+def coreJar = file(findProperty('codpatternJar') ?: '../build/codpattern-compat/codpattern-0.9.3b.jar')
+if (!coreJar.isFile()) throw new GradleException('Provide the CDP 0.9.3b JAR with -PcodpatternJar=<path>.')
+
+repositories {
+    ivy {
+        name = 'localCodPattern'
+        url = coreJar.parentFile.toURI()
+        patternLayout { artifact coreJar.name }
+        metadataSources { artifact() }
+        content { includeVersion 'local.codpattern', 'codpattern', '0.9.3b' }
+    }
+    maven { url = 'https://www.cursemaven.com'; content { includeGroup 'curse.maven' } }
+}
+
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.0'
+    implementation fg.deobf('local.codpattern:codpattern:0.9.3b')
+    implementation fg.deobf('curse.maven:timeless-and-classics-zero-1028108:6654541-sources-6654543')
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.withType(JavaExec).configureEach {
+    if (name == 'runServer') standardInput = System.in
+}
+tasks.named('jar') {
+    manifest.attributes('Implementation-Version': project.version, 'MixinConfigs': 'cdp-narrate.mixins.json')
+    from 'LICENSE.txt'
+    finalizedBy 'reobfJar'
+}

@@ -1,0 +1,24 @@
+{
+  "screen.cdp_narrate.join": "Join as commentator",
+  "screen.cdp_narrate.leave": "Leave commentary seat",
+  "screen.cdp_narrate.seat": "Commentary",
+  "screen.cdp_narrate.empty": "No commentators",
+  "message.cdp_narrate.leave_before_join": "Leave the commentary seat before joining a team.",
+  "key.categories.cdp_narrate": "CDP Commentary",
+  "key.cdp_narrate.team": "Watch next team",
+  "key.cdp_narrate.free": "Toggle free camera",
+  "key.cdp_narrate.leave": "Leave commentary seat",
+  "hud.cdp_narrate.map": "TACTICAL MAP",
+  "hud.cdp_narrate.map_loading": "Surveying terrain",
+  "hud.cdp_narrate.streak": "Streak",
+  "hud.cdp_narrate.deaths": "Deaths",
+  "hud.cdp_narrate.primary": "Primary",
+  "hud.cdp_narrate.secondary": "Secondary",
+  "hud.cdp_narrate.next": "RMB  Next player",
+  "hud.cdp_narrate.team": "%s  Switch team",
+  "hud.cdp_narrate.free": "%s  Free camera",
+  "hud.cdp_narrate.return": "%s  Return to player",
+  "hud.cdp_narrate.leave": "%s  Exit",
+  "hud.cdp_narrate.free_camera": "FREE CAMERA"
+}
+
