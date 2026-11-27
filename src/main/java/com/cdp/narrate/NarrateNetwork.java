@@ -22,13 +22,10 @@ public final class NarrateNetwork {
     static final int TEAM_LIMIT = 16;
     public static final int ROSTER_LIMIT = 256;
     static final net.minecraftforge.network.simple.SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            NarrateMod.id("broadcast"), () -> PROTOCOL, NarrateNetwork::accept, NarrateNetwork::accept);
+            NarrateMod.id("broadcast"), () -> PROTOCOL,
+            PROTOCOL::equals, NetworkRegistry.acceptMissingOr(PROTOCOL));
 
     private NarrateNetwork() {}
-
-    static boolean accept(String remote) {
-        return PROTOCOL.equals(remote) || NetworkRegistry.ABSENT.version().equals(remote) || NetworkRegistry.ACCEPTVANILLA.equals(remote);
-    }
 
     public static void register() {
         CHANNEL.messageBuilder(Request.class, 0, NetworkDirection.PLAY_TO_SERVER)

@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'com.cdp.narrate'
-version = '1.0.7'
+version = '1.0.8'
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 
 minecraft {

@@ -5,7 +5,8 @@
 ## 安装
 
 - Minecraft 1.20.1，Forge 47.4.0 至 48 之间，以及兼容的 codPattern 0.9.3b 和 TaCZ 1.1 或以上版本。
-- 服务端和解说客户端将同一版本的 `cdp-Narrate` JAR 放入 `mods`。普通参赛玩家可直接加入，无需安装本模组。
+- **服务端必装。** 将 `cdp-Narrate` JAR 放入服务器的 `mods` 目录。装有本模组的客户端只能连接也装有本模组且解说协议兼容的服务器。
+- **客户端可选。** 普通玩家只装服务器要求的基础模组就能进服和参赛。需要使用解说席、转播界面和战术地图的玩家，在客户端的 `mods` 目录也放入与服务端相同版本的 `cdp-Narrate`。
 - 可选安装 `cdp-Killstreak` 1.11.4 或以上版本，以显示选手的连杀奖励状态和使用播报。 [cdp-Killstreak](https://github.com/maerd110/cdp-killstreak)
 
 ## 使用

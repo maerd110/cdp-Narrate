@@ -15,7 +15,8 @@ public final class NarrateMod {
     public NarrateMod() {
         ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, BroadcastOption.SPEC);
         ModLoadingContext.get().registerExtensionPoint(IExtensionPoint.DisplayTest.class,
-                () -> new IExtensionPoint.DisplayTest(() -> NetworkConstants.IGNORESERVERONLY, (remote, server) -> true));
+                () -> new IExtensionPoint.DisplayTest(() -> NetworkConstants.IGNORESERVERONLY,
+                        (remote, fromServer) -> !fromServer || remote != null));
         NarrateNetwork.register();
     }
 
