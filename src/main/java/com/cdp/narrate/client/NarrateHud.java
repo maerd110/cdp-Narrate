@@ -1,8 +1,6 @@
 package com.cdp.narrate.client;
 
-import com.cdp.narrate.NarrateMod;
 import com.cdp.narrate.NarrateNetwork.*;
-import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.tacz.guns.api.TimelessAPI;
 import com.tacz.guns.api.item.IGun;
@@ -10,13 +8,13 @@ import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.PlayerFaceRenderer;
-import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -29,49 +27,43 @@ final class NarrateHud {
     private static final int LINE = 0x31647482;
     private static final int PANEL = 0xB518222B;
     private static final int[] OTHER_TEAMS = {0xE8C16A, 0x91D3AD, 0xC2A5F0};
-    private static final ResourceLocation MAP = NarrateMod.id("room_map");
     private static final int MARGIN = 10;
-    private static DynamicTexture terrain;
-    private static int rasterWidth, rasterHeight;
 
     private NarrateHud() {}
 
-    static void loadMap(Terrain data) {
-        clearMap();
-        var image = new NativeImage(data.width(), data.height(), false);
-        for (int i = 0; i < data.pixels().length; i++) {
-            int argb = data.pixels()[i];
-            int abgr = argb & 0xFF00FF00 | (argb & 255) << 16 | argb >>> 16 & 255;
-            image.setPixelRGBA(i % data.width(), i / data.width(), abgr);
-        }
-        terrain = new DynamicTexture(image);
-        terrain.setFilter(false, false);
-        Minecraft.getInstance().getTextureManager().register(MAP, terrain);
-        rasterWidth = data.width();
-        rasterHeight = data.height();
-    }
-
-    static void clearMap() {
-        if (terrain != null) Minecraft.getInstance().getTextureManager().release(MAP);
-        terrain = null;
-    }
 
     static void draw(GuiGraphics graphics, Broadcast data, int width, int height) {
+        if (!BroadcastOption.HUD.enabled()) return;
         float scale = Math.min(1, Math.min(width / 425f, height / 244f));
         int w = (int) (width / scale), h = (int) (height / scale);
         graphics.pose().pushPose();
         graphics.pose().scale(scale, scale, 1);
-        int headerBottom = drawScoreboard(graphics, data, w);
-        int mapTop = drawMap(graphics, data, w, h);
-        drawFeeds(graphics, data, w, Math.min(headerBottom + 19, Math.max(headerBottom, mapTop - 86)), mapTop - 4);
-        if (data.view() != null && !data.free()) drawPlayer(graphics, data, w, h);
-        drawControls(graphics, data, w, h);
+        int headerBottom = drawHeader(graphics, data, w, h);
+        TacticalMap.Layout map = BroadcastOption.MINIMAP.enabled() ? TacticalMap.layout(data, w, h) : null;
+        if (map != null) TacticalMap.draw(graphics, data, map, scale);
+        int mapTop = map != null ? map.top() : h;
+        int playerLeft = w;
+        if (BroadcastOption.PLAYER_CARD.enabled() && data.view() != null && !data.free()) {
+            playerLeft = drawPlayer(graphics, data, w, h);
+        }
+        int feedBottom = mapTop - 4;
+        if (BroadcastOption.CONTROLS.enabled()) {
+            int left = map != null ? map.left() + map.width() + 6 : MARGIN;
+            int right = playerLeft == w ? w - MARGIN : playerLeft - 6;
+            int controlsTop = drawControls(graphics, data, w, h, left, right, headerBottom);
+            if (map == null) feedBottom = controlsTop - 4;
+        }
+        int feedTop = headerBottom == 0 ? MARGIN
+                : Math.min(headerBottom + 19, Math.max(headerBottom, feedBottom - 82));
+        drawFeeds(graphics, data, w, feedTop, feedBottom);
         graphics.pose().popPose();
     }
 
-    private static int drawScoreboard(GuiGraphics g, Broadcast data, int width) {
-        int middle = width / 2, scoreWidth = Math.min(98, Math.max(65, width / 9));
-        int next = 7;
+    private static int drawHeader(GuiGraphics g, Broadcast data, int width, int height) {
+        boolean scores = BroadcastOption.SCOREBOARD.enabled(), roster = BroadcastOption.ROSTER.enabled();
+        if (!scores && !roster) return 0;
+        int middle = width / 2, scoreWidth = scores ? Math.min(98, Math.max(65, width / 9)) : 0;
+        int next = 7, timerY = next;
         for (int i = 0; i < data.teams().size(); i += 2) {
             var left = data.teams().get(i);
             var right = i + 1 < data.teams().size() ? data.teams().get(i + 1) : null;
@@ -79,20 +71,26 @@ final class NarrateHud {
             int count = Math.max(left.actors().size(), right == null ? 0 : right.actors().size());
             int size = Mth.clamp(limit / Math.max(1, count) - 4, 11, 24);
             int perRow = Math.max(1, limit / (size + 4));
-            score(g, left, middle - scoreWidth - 3, next, scoreWidth, true, teamColor(i));
-            portraits(g, left, data, middle - scoreWidth - 10, next, size, perRow, true, teamColor(i));
-            if (right != null) {
-                score(g, right, middle + 3, next, scoreWidth, false, teamColor(i + 1));
-                portraits(g, right, data, middle + scoreWidth + 10, next, size, perRow, false, teamColor(i + 1));
+            if (scores) {
+                score(g, left, middle - scoreWidth - 3, next, scoreWidth, true, teamColor(i));
+                if (right != null) score(g, right, middle + 3, next, scoreWidth, false, teamColor(i + 1));
+                timerY = next + 28;
             }
-            next += Math.max(26, (Math.max(1, count) + perRow - 1) / perRow * (size + 12)) + 4;
-            if (next > g.guiHeight() / 4) break;
+            int rowHeight = scores ? 26 : 0;
+            if (roster && count > 0) {
+                portraits(g, left, data, middle - scoreWidth - 6, next, size, perRow, true, teamColor(i));
+                if (right != null) portraits(g, right, data, middle + scoreWidth + 6, next, size, perRow, false, teamColor(i + 1));
+                rowHeight = Math.max(rowHeight, Math.min(8, (count + perRow - 1) / perRow) * (size + 12));
+            }
+            if (rowHeight > 0) next += rowHeight + 4;
+            if (next > height / 4) break;
         }
+        if (!scores) return next == 7 ? 0 : next;
         int seconds = Math.max(0, (data.time() + 19) / 20);
         String timer = String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
-        g.fill(middle - 20, 35, middle + 20, 48, 0xB1111920);
-        g.drawCenteredString(font(), timer, middle, 37, color(WHITE));
-        return Math.max(49, next);
+        g.fill(middle - 20, timerY, middle + 20, timerY + 13, 0xB1111920);
+        g.drawCenteredString(font(), timer, middle, timerY + 2, color(WHITE));
+        return Math.max(timerY + 14, next);
     }
 
     private static void score(GuiGraphics g, Team team, int x, int y, int w, boolean left, int accent) {
@@ -145,64 +143,20 @@ final class NarrateHud {
         if (!alive) g.fill(x, y, x + side, y + side, 0xBA141921);
     }
 
-    private static int drawMap(GuiGraphics g, Broadcast data, int width, int height) {
-        int mapWidth = Mth.clamp(Math.round(width * .2125f), 102, 170);
-        int mapHeight = Mth.clamp(Math.round(height * .3125f), 78, 142) - 17;
-        int x = MARGIN + 1, top = height - mapHeight - 24, y = top + 17;
-        panel(g, x, top, mapWidth, mapHeight + 17);
-        g.drawString(font(), label("map"), x + 6, top + 4, color(WHITE), false);
-        g.drawString(font(), "N", x + mapWidth - 12, top + 4, color(MUTED), false);
-        double aspect = data.width() / data.depth();
-        int w = Math.max(1, Math.min(mapWidth - 8, (int) Math.round((mapHeight - 4) * aspect)));
-        int h = Math.max(1, Math.min(mapHeight - 4, (int) Math.round((mapWidth - 8) / aspect)));
-        int left = x + (mapWidth - w) / 2, upper = y + (mapHeight - h) / 2;
-        g.fill(left, upper, left + w, upper + h, 0x8A303C46);
-        if (terrain != null) {
-            RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
-            g.setColor(1, 1, 1, .81f);
-            g.blit(MAP, left, upper, w, h, 0, 0, rasterWidth, rasterHeight, rasterWidth, rasterHeight);
-            g.setColor(1, 1, 1, 1);
-            RenderSystem.disableBlend();
-        } else g.drawCenteredString(font(), label("map_loading"), left + w / 2, upper + h / 2 - 4, color(MUTED));
-        g.enableScissor(left, upper, left + w, upper + h);
-        var previous = NarrateClient.previous();
-        float blend = NarrateClient.interpolation();
-        for (int team = 0; team < data.teams().size(); team++) {
-            int accent = teamColor(team);
-            for (Actor actor : data.teams().get(team).actors()) {
-                if (actor.entity() < 0) continue;
-                Actor old = previous == null ? null : findActor(previous, actor.player());
-                float px = old == null ? actor.x() : Mth.lerp(blend, old.x(), actor.x());
-                float pz = old == null ? actor.z() : Mth.lerp(blend, old.z(), actor.z());
-                int dx = left + Mth.clamp((int) ((px - data.minX()) / data.width() * w), 2, Math.max(2, w - 3));
-                int dy = upper + Mth.clamp((int) ((pz - data.minZ()) / data.depth() * h), 2, Math.max(2, h - 3));
-                boolean selected = data.view() != null && data.view().target().equals(actor.player());
-                if (selected) g.renderOutline(dx - 4, dy - 4, 9, 9, 0xFFE8F2F8);
-                g.fill(dx - 2, dy - 2, dx + 3, dy + 3, actor.alive() ? 0xE9111920 : 0x7E111920);
-                int mark = actor.alive() ? color(accent) : 0x8B000000 | accent;
-                g.fill(dx - 1, dy - 1, dx + 2, dy + 2, mark);
-                if (actor.alive()) {
-                    float yaw = old == null ? actor.yaw() : Mth.rotLerp(blend, old.yaw(), actor.yaw());
-                    int tipX = dx + Math.round(-Mth.sin(yaw * Mth.DEG_TO_RAD) * 4);
-                    int tipY = dy + Math.round(Mth.cos(yaw * Mth.DEG_TO_RAD) * 4);
-                    g.fill(tipX, tipY, tipX + 1, tipY + 1, mark);
-                }
-            }
-        }
-        g.disableScissor();
-        g.renderOutline(left - 1, upper - 1, w + 2, h + 2, 0x736A7D89);
-        return top;
-    }
 
     private static void drawFeeds(GuiGraphics g, Broadcast data, int width, int top, int bottom) {
+        var streaks = BroadcastOption.STREAK_FEED.enabled() ? NarrateClient.streaks() : List.<NarrateClient.TimedNotice>of();
+        var kills = BroadcastOption.KILL_FEED.enabled() ? NarrateClient.kills() : List.<NarrateClient.TimedNotice>of();
         int w = Math.min(185, width / 3);
-        int middle = top + Math.max(28, (bottom - top) / 2);
-        feed(g, data, NarrateClient.streaks(), top, middle - 5, w, true);
-        feed(g, data, NarrateClient.kills(), middle, bottom, w, false);
+        if (!streaks.isEmpty()) {
+            int streakBottom = kills.isEmpty() ? bottom : Math.max((top + bottom) / 2, bottom - 5 - kills.size() * 13);
+            int next = feed(g, data, streaks, top, streakBottom, w, true);
+            if (next > top) top = next + 5;
+        }
+        if (!kills.isEmpty()) feed(g, data, kills, top, bottom, w, false);
     }
 
-    private static void feed(GuiGraphics g, Broadcast data, List<NarrateClient.TimedNotice> list, int start, int end,
+    private static int feed(GuiGraphics g, Broadcast data, List<NarrateClient.TimedNotice> list, int start, int end,
                              int width, boolean streak) {
         int x = MARGIN, rowH = streak ? 18 : 13;
         int y = start;
@@ -229,12 +183,13 @@ final class NarrateHud {
             }
             y += rowH;
         }
+        return y;
     }
 
-    private static void drawPlayer(GuiGraphics g, Broadcast data, int width, int height) {
+    private static int drawPlayer(GuiGraphics g, Broadcast data, int width, int height) {
         var view = data.view();
         var player = findActor(data, view.target());
-        if (player == null) return;
+        if (player == null) return width;
         int w = Mth.clamp(Math.round(width * .275f), 156, 218);
         int h = 89, x = width - MARGIN - 3 - w, y = height - h - 6;
         int accent = teamColor(data, view.team());
@@ -271,6 +226,7 @@ final class NarrateHud {
                         iconSize, ready ? 1 : .37f);
             } else g.drawCenteredString(font(), "—", side + (slotWidth - 2) / 2, slotTop + 26, 0xFF647580);
         }
+        return x;
     }
 
     private static void stat(GuiGraphics g, String key, int value, int x, int y) {
@@ -296,17 +252,32 @@ final class NarrateHud {
         }
     }
 
-    private static void drawControls(GuiGraphics g, Broadcast data, int width, int height) {
-        int mid = width / 2;
-        if (data.free()) g.drawCenteredString(font(), label("free_camera"), mid, 54, color(MUTED));
+    private static int drawControls(GuiGraphics g, Broadcast data, int width, int height, int left, int right, int headerBottom) {
+        if (data.free()) g.drawCenteredString(font(), label("free_camera"), width / 2, Math.max(MARGIN, headerBottom + 4), color(MUTED));
         String next = label("next").getString();
         String team = label("team", NarrateClient.teamKey().getTranslatedKeyMessage()).getString();
         String free = label(data.free() ? "return" : "free", NarrateClient.freeKey().getTranslatedKeyMessage()).getString();
         String leave = label("leave", NarrateClient.leaveKey().getTranslatedKeyMessage()).getString();
-        String controls = next + "  ·  " + team + "  ·  " + free + "  ·  " + leave;
-        int available = data.view() == null ? width - 95 : Math.max(130, width / 3);
-        float scale = Math.min(.82f, available / (float) Math.max(1, font().width(controls)));
-        drawScaled(g, controls, mid - font().width(controls) * scale / 2, height - 12, scale, color(MUTED));
+        String panelKey = label("panel", NarrateClient.panelKey().getTranslatedKeyMessage()).getString();
+        int available = right - left;
+        var lines = new ArrayList<String>();
+        String line = "";
+        for (String hint : List.of(next, team, free, leave, panelKey)) {
+            String joined = line.isEmpty() ? hint : line + "  ·  " + hint;
+            if (!line.isEmpty() && font().width(joined) * .82f > available) {
+                lines.add(line);
+                line = hint;
+            } else line = joined;
+        }
+        lines.add(line);
+        int top = height - 12 - (lines.size() - 1) * 10;
+        for (int i = 0; i < lines.size(); i++) {
+            String hints = lines.get(i);
+            int textWidth = font().width(hints);
+            float scale = Math.min(.82f, available / (float) Math.max(1, textWidth));
+            drawScaled(g, hints, (left + right - textWidth * scale) / 2, top + i * 10, scale, color(MUTED));
+        }
+        return top;
     }
 
     private static void rewardIcon(GuiGraphics g, ResourceLocation id, int x, int y, int side, float opacity) {
@@ -337,7 +308,7 @@ final class NarrateHud {
         RenderSystem.disableBlend();
     }
 
-    private static Actor findActor(Broadcast data, UUID uuid) {
+    static Actor findActor(Broadcast data, UUID uuid) {
         for (Team team : data.teams()) for (Actor actor : team.actors()) if (actor.player().equals(uuid)) return actor;
         return null;
     }
@@ -347,9 +318,9 @@ final class NarrateHud {
         return MUTED;
     }
 
-    private static int teamColor(int i) { return i == 0 ? RED : i == 1 ? BLUE : OTHER_TEAMS[(i - 2) % OTHER_TEAMS.length]; }
+    static int teamColor(int i) { return i == 0 ? RED : i == 1 ? BLUE : OTHER_TEAMS[(i - 2) % OTHER_TEAMS.length]; }
 
-    private static void panel(GuiGraphics g, int x, int y, int w, int h) {
+    static void panel(GuiGraphics g, int x, int y, int w, int h) {
         g.fillGradient(x, y, x + w, y + h, PANEL, 0xBE101820);
         g.renderOutline(x, y, w, h, 0x6880929E);
     }

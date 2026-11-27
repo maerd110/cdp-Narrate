@@ -4,6 +4,6 @@
   "package": "com.cdp.narrate.mixin",
   "compatibilityLevel": "JAVA_17",
   "mixins": ["RosterSnapshotMixin", "RoomJoinMixin", "StreakNoticeMixin"],
-  "client": ["RoomScreenMixin", "RosterDisplayMixin", "GameRendererMixin", "HandRendererMixin"],
+  "client": ["RoomScreenMixin", "RosterDisplayMixin", "GameRendererMixin", "HandRendererMixin", "TaCZAnimationTickMixin", "GunTuckHandlerMixin", "BroadcastOutlineMixin"],
   "injectors": { "defaultRequire": 1 }
 }

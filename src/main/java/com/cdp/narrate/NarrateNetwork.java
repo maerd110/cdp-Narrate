@@ -17,8 +17,8 @@ import java.util.UUID;
 import java.util.function.Function;
 
 public final class NarrateNetwork {
-    private static final String PROTOCOL = "1";
-    public static final int RASTER_LIMIT = 128;
+    private static final String PROTOCOL = "3";
+    public static final int TILE_SIZE = 64;
     static final int TEAM_LIMIT = 16;
     public static final int ROSTER_LIMIT = 256;
     static final net.minecraftforge.network.simple.SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
@@ -89,15 +89,16 @@ public final class NarrateNetwork {
     }
 
     public record Actor(UUID player, String name, int entity, int kills, int deaths, boolean alive,
-                        float x, float z, float yaw) {
+                        float x, float z, float yaw, int blockY) {
         void write(FriendlyByteBuf b) {
             b.writeUUID(player).writeUtf(name, 64).writeVarInt(entity).writeVarInt(kills).writeVarInt(deaths)
                     .writeBoolean(alive).writeFloat(x).writeFloat(z).writeFloat(yaw);
+            b.writeVarInt(blockY);
         }
 
         static Actor read(FriendlyByteBuf b) {
             return new Actor(b.readUUID(), b.readUtf(64), b.readVarInt(), b.readVarInt(), b.readVarInt(),
-                    b.readBoolean(), b.readFloat(), b.readFloat(), b.readFloat());
+                    b.readBoolean(), b.readFloat(), b.readFloat(), b.readFloat(), b.readVarInt());
         }
     }
 
@@ -147,12 +148,13 @@ public final class NarrateNetwork {
     }
 
     public record Broadcast(String room, int time, boolean free, double minX, double minZ, double width, double depth,
-                            List<Team> teams, View view) {
-        static final Broadcast END = new Broadcast("", 0, false, 0, 0, 1, 1, List.of(), null);
+                            int mapCeiling, int eyeBlockY, List<Team> teams, View view) {
+        static final Broadcast END = new Broadcast("", 0, false, 0, 0, 1, 1, 0, 0, List.of(), null);
 
         void write(FriendlyByteBuf b) {
             b.writeUtf(room, 256).writeVarInt(time).writeBoolean(free).writeDouble(minX).writeDouble(minZ)
                     .writeDouble(width).writeDouble(depth);
+            b.writeVarInt(mapCeiling).writeVarInt(eyeBlockY);
             b.writeVarInt(teams.size());
             teams.forEach(team -> team.write(b));
             b.writeBoolean(view != null);
@@ -161,24 +163,27 @@ public final class NarrateNetwork {
 
         static Broadcast read(FriendlyByteBuf b) {
             return new Broadcast(b.readUtf(256), b.readVarInt(), b.readBoolean(), b.readDouble(), b.readDouble(),
-                    b.readDouble(), b.readDouble(), list(b, TEAM_LIMIT, Team::read), b.readBoolean() ? View.read(b) : null);
+                    b.readDouble(), b.readDouble(), b.readVarInt(), b.readVarInt(), list(b, TEAM_LIMIT, Team::read), b.readBoolean() ? View.read(b) : null);
         }
     }
 
-    public record Terrain(String room, int width, int height, int[] pixels) {
+    public record Terrain(String room, int ceiling, int offsetX, int offsetZ, int width, int height, int[] pixels) {
         void write(FriendlyByteBuf b) {
-            b.writeUtf(room, 256).writeVarInt(width).writeVarInt(height);
+            b.writeUtf(room, 256).writeVarInt(ceiling).writeVarInt(offsetX).writeVarInt(offsetZ)
+                    .writeVarInt(width).writeVarInt(height);
             for (int pixel : pixels) b.writeInt(pixel);
         }
 
         static Terrain read(FriendlyByteBuf b) {
             String key = b.readUtf(256);
+            int ceiling = b.readVarInt(), x = b.readVarInt(), z = b.readVarInt();
             int width = b.readVarInt(), height = b.readVarInt();
-            if (width < 1 || width > RASTER_LIMIT || height < 1 || height > RASTER_LIMIT)
-                throw new IllegalArgumentException("Invalid commentary map size");
+            if (x < 0 || z < 0 || x % TILE_SIZE != 0 || z % TILE_SIZE != 0
+                    || width < 1 || width > TILE_SIZE || height < 1 || height > TILE_SIZE)
+                throw new IllegalArgumentException("Invalid commentary map tile");
             int[] pixels = new int[width * height];
             for (int i = 0; i < pixels.length; i++) pixels[i] = b.readInt();
-            return new Terrain(key, width, height, pixels);
+            return new Terrain(key, ceiling, x, z, width, height, pixels);
         }
     }
 

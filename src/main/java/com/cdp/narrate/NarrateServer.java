@@ -63,7 +63,7 @@ public final class NarrateServer {
         UUID match;
         String team;
         boolean free;
-        boolean sentTerrain;
+        TerrainSurvey.Cursor terrain = new TerrainSurvey.Cursor();
 
         Seat(RoomId room, String name, String previousTeam) {
             this.room = room;
@@ -140,7 +140,7 @@ public final class NarrateServer {
             }
             default -> { return; }
         }
-        update(player, seat, room, match, level, teams, true);
+        update(player, seat, room, match, level, teams);
     }
 
     private static void join(ServerPlayer player, RoomId id) {
@@ -243,11 +243,10 @@ public final class NarrateServer {
                 if (seat.match != null) leaveMatch(player, seat);
                 enterMatch(player, seat, match, level, room.mapArea().getBlockInclusiveAABB());
             }
-            if (match.survey == null) match.survey = new TerrainSurvey(level, room.mapArea().getBlockInclusiveAABB());
-            if (surveyed.add(seat.room)) match.survey.tick();
+            if (surveyed.add(seat.room)) survey(match, level, room.mapArea().getBlockInclusiveAABB()).tick(now);
             if (now % 2 == 0 || entered) {
                 var teams = frameTeams.computeIfAbsent(seat.room, unused -> teams(player, room, match, level));
-                update(player, seat, room, match, level, teams, true);
+                update(player, seat, room, match, level, teams);
             }
         }
         for (UUID id : stale) {
@@ -262,6 +261,11 @@ public final class NarrateServer {
         }
     }
 
+    private static TerrainSurvey survey(Match match, ServerLevel level, AABB bounds) {
+        if (match.survey == null) match.survey = new TerrainSurvey(level, bounds);
+        return match.survey;
+    }
+
     private static void enterMatch(ServerPlayer player, Seat seat, Match match, ServerLevel level, AABB area) {
         var tag = new CompoundTag();
         tag.putString("dimension", player.level().dimension().location().toString());
@@ -273,7 +277,7 @@ public final class NarrateServer {
         tag.putFloat("pitch", player.getXRot());
         player.getPersistentData().put(RETURN_KEY, tag);
         seat.match = match.generation;
-        seat.sentTerrain = false;
+        seat.terrain = new TerrainSurvey.Cursor();
         seat.free = false;
         player.setGameMode(GameType.SPECTATOR);
         var center = area.getCenter();
@@ -282,7 +286,7 @@ public final class NarrateServer {
     }
 
     private static void update(ServerPlayer player, Seat seat, ModeRoomReadPort room, Match match, ServerLevel level,
-                               List<Team> teams, boolean send) {
+                               List<Team> teams) {
         Actor watched = actor(teams, seat.target);
         if (watched == null) {
             selectFirst(seat, teams);
@@ -304,13 +308,22 @@ public final class NarrateServer {
                     target.getYRot(), target.getXRot());
             if (player.getCamera() != target) player.setCamera(target);
         }
-        if (!send) return;
         View view = target == null || seat.free ? null : view(target, seat.team, match);
+        ServerPlayer camera = seat.free || target == null ? player : target;
+        int eyeBlockY = (int) Math.floor(camera.getEyeY());
+        var terrainSurvey = survey(match, level, bounds);
+        int ceiling = terrainSurvey.ceiling(eyeBlockY);
         NarrateNetwork.send(player, new Broadcast(room.roomId().encode(), room.getRemainingTimeTicks(),
-                seat.free, bounds.minX, bounds.minZ, Math.max(1, bounds.getXsize()), Math.max(1, bounds.getZsize()), teams, view));
-        if (!seat.sentTerrain && match.survey != null && match.survey.ready()) {
-            NarrateNetwork.send(player, match.survey.packet(seat.room));
-            seat.sentTerrain = true;
+                seat.free, bounds.minX, bounds.minZ, Math.max(1, bounds.getXsize()), Math.max(1, bounds.getZsize()),
+                ceiling, eyeBlockY, teams, view));
+        long focus = terrainSurvey.tileAt(camera.getBlockX(), camera.getBlockZ());
+        long nextTile = seat.terrain.request(ceiling, view == null ? null : view.target(), focus, terrainSurvey.tileCount());
+        if (nextTile >= 0) {
+            var tile = terrainSurvey.packet(seat.room, player.getUUID(), ceiling, nextTile);
+            if (tile != null) {
+                NarrateNetwork.send(player, tile);
+                seat.terrain.delivered();
+            }
         }
     }
 
@@ -345,7 +358,7 @@ public final class NarrateServer {
             boolean alive = here && candidate.isAlive() && !candidate.isSpectator() && (row == null || row.isAlive());
             byTeam.computeIfAbsent(team, unused -> new ArrayList<>()).add(new Actor(id, candidate.getGameProfile().getName(),
                     here ? candidate.getId() : -1, row == null ? totals.kills : row.kills(), row == null ? totals.deaths : row.deaths(),
-                    alive, (float) candidate.getX(), (float) candidate.getZ(), candidate.getYRot()));
+                    alive, (float) candidate.getX(), (float) candidate.getZ(), candidate.getYRot(), candidate.getBlockY()));
         }
         var result = new ArrayList<Team>();
         byTeam.forEach((key, actors) -> {
@@ -505,7 +518,7 @@ public final class NarrateServer {
         boolean open = seat.match != null;
         seat.match = seat.target = null;
         seat.team = null;
-        seat.free = seat.sentTerrain = false;
+        seat.free = false;
         restore(player);
         if (open) NarrateNetwork.send(player, Broadcast.END);
     }

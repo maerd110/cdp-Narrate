@@ -35,6 +35,7 @@ public final class NarrateClient {
     private static final KeyMapping TEAM = key("team", GLFW.GLFW_KEY_LEFT_BRACKET);
     private static final KeyMapping FREE = key("free", GLFW.GLFW_KEY_RIGHT_BRACKET);
     private static final KeyMapping LEAVE = key("leave", GLFW.GLFW_KEY_BACKSLASH);
+    private static final KeyMapping PANEL = key("panel", GLFW.GLFW_KEY_F8);
     private static final Deque<TimedNotice> KILLS = new ArrayDeque<>();
     private static final Deque<TimedNotice> STREAKS = new ArrayDeque<>();
 
@@ -86,7 +87,9 @@ public final class NarrateClient {
         }
 
         previous = frame;
+        TacticalMap.setPrevious(previous);
         frame = incoming;
+        BroadcastHighlights.update(incoming.teams());
         updated = Util.getMillis();
         if (!incoming.free()) client.options.setCameraType(CameraType.FIRST_PERSON);
         useCamera();
@@ -95,7 +98,8 @@ public final class NarrateClient {
     public static void receive(Seats update) { lobby = update; }
 
     public static void receive(Terrain terrain) {
-        if (frame != null && frame.room().equals(terrain.room())) NarrateHud.loadMap(terrain);
+        if (frame != null && frame.room().equals(terrain.room()) && frame.mapCeiling() == terrain.ceiling())
+            TacticalMap.load(frame, terrain);
     }
 
     public static void receive(Notice notice) {
@@ -140,7 +144,10 @@ public final class NarrateClient {
         if (earlierCamera != null) client.options.setCameraType(earlierCamera);
         earlierCamera = null;
         frame = previous = null;
-        NarrateHud.clearMap();
+        if (client.screen instanceof BroadcastControlScreen) client.setScreen(null);
+        BroadcastHighlights.update(List.of());
+        TacticalMap.clearTexture();
+        TacticalMap.setPrevious(null);
         NarrateCamera.clear();
         KILLS.clear();
         STREAKS.clear();
@@ -161,6 +168,7 @@ public final class NarrateClient {
             while (TEAM.consumeClick()) {}
             while (FREE.consumeClick()) {}
             while (LEAVE.consumeClick()) {}
+            while (PANEL.consumeClick()) {}
             return;
         }
         useCamera();
@@ -172,6 +180,10 @@ public final class NarrateClient {
         KILLS.removeIf(notice -> now - notice.time() > 5600);
         STREAKS.removeIf(notice -> now - notice.time() > 4500);
         if (client.screen != null) return;
+        if (PANEL.consumeClick()) {
+            client.setScreen(new BroadcastControlScreen());
+            return;
+        }
         if (TEAM.consumeClick()) NarrateNetwork.request(Action.TEAM, "");
         if (FREE.consumeClick()) NarrateNetwork.request(Action.FREE, "");
         if (LEAVE.consumeClick()) NarrateNetwork.request(Action.LEAVE, "");
@@ -180,6 +192,11 @@ public final class NarrateClient {
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void mouse(InputEvent.MouseButton.Pre event) {
         if (frame == null || Minecraft.getInstance().screen != null) return;
+        if (PANEL.matchesMouse(event.getButton())) {
+            if (event.getAction() == GLFW.GLFW_PRESS) Minecraft.getInstance().setScreen(new BroadcastControlScreen());
+            event.setCanceled(true);
+            return;
+        }
         if (event.getButton() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
             if (event.getAction() == GLFW.GLFW_PRESS) NarrateNetwork.request(Action.NEXT, "");
             event.setCanceled(true);
@@ -204,6 +221,7 @@ public final class NarrateClient {
     static KeyMapping teamKey() { return TEAM; }
     static KeyMapping freeKey() { return FREE; }
     static KeyMapping leaveKey() { return LEAVE; }
+    static KeyMapping panelKey() { return PANEL; }
 
     @Mod.EventBusSubscriber(modid = NarrateMod.ID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
     public static final class ModEvents {
@@ -211,6 +229,7 @@ public final class NarrateClient {
             event.register(TEAM);
             event.register(FREE);
             event.register(LEAVE);
+            event.register(PANEL);
         }
 
         @SubscribeEvent public static void overlay(RegisterGuiOverlaysEvent event) {

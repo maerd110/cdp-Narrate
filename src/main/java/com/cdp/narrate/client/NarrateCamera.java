@@ -21,6 +21,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.PlayerModelPart;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
@@ -44,6 +45,11 @@ public final class NarrateCamera {
     private static UUID cueTarget;
 
     private NarrateCamera() {}
+
+    public static LivingEntity gunCollisionActor(LivingEntity shooter) {
+        // The render-only player occupies the watched player's space but is not in the level's entity list.
+        return shooter instanceof Mirror hands ? hands.actor : shooter;
+    }
 
     static void cue(CameraCue cue) {
         cueTarget = cue.player();
@@ -86,7 +92,7 @@ public final class NarrateCamera {
         var client = Minecraft.getInstance();
         LocalPlayer viewer = client.player;
         if (viewer == null || client.isPaused()) return;
-        mirror.sync(actor, view, aiming(view));
+        mirror.sync(view);
         // TaCZ reads the local player for first-person animation inputs.
         client.player = mirror;
         try {
@@ -94,7 +100,6 @@ public final class NarrateCamera {
                 if (context instanceof GunAnimationStateContext gunContext) gunContext.setCurrentGunItem(held);
             });
             animation.trigger(actor.isSprinting() && !actor.isUsingItem() ? "run" : mirror.input.up ? "walk" : "idle");
-            animation.update();
         } finally {
             client.player = viewer;
         }
@@ -144,17 +149,8 @@ public final class NarrateCamera {
             shooting = false;
             shotAt = reloadAt = 0;
         }
-        mirror.sync(actor, view, aiming(view));
+        mirror.sync(view);
         var pose = new PoseStack();
-        float walk = Mth.lerp(partial, actor.walkDistO, actor.walkDist);
-        float movement = Math.min(1, Math.abs(actor.walkDist - actor.walkDistO) * 10);
-        float sprint = actor.isSprinting() ? 1.65f : 1;
-        float recoil = shotAt == 0 ? 0 : Math.max(0, 1 - (now - shotAt) / 155f);
-        float equip = Math.max(0, 1 - (now - raisedAt) / 260f);
-        pose.translate(Math.sin(walk * 6) * .013 * movement * sprint, -equip * equip * .15
-                - Math.abs(Math.cos(walk * 6)) * .019 * movement * sprint, recoil * .06);
-        pose.mulPose(Axis.XP.rotationDegrees(-2.3f * recoil + (actor.isSprinting() ? 6 : 0)));
-        pose.mulPose(Axis.ZP.rotationDegrees(Mth.sin(walk * 6) * movement * sprint * 1.8f));
 
         var dispatcher = client.getEntityRenderDispatcher();
         var buffers = client.renderBuffers().bufferSource();
@@ -167,6 +163,15 @@ public final class NarrateCamera {
         try {
             HandView vanilla = (HandView) client.gameRenderer.itemInHandRenderer;
             if (gun == null || !renderGun(held, pose, buffers, light, partial, view, now)) {
+                float walk = Mth.lerp(partial, actor.walkDistO, actor.walkDist);
+                float movement = Math.min(1, Math.abs(actor.walkDist - actor.walkDistO) * 10);
+                float sprint = actor.isSprinting() ? 1.65f : 1;
+                float recoil = shotAt == 0 ? 0 : Math.max(0, 1 - (now - shotAt) / 155f);
+                float equip = Math.max(0, 1 - (now - raisedAt) / 260f);
+                pose.translate(Math.sin(walk * 6) * .013 * movement * sprint, -equip * equip * .15
+                        - Math.abs(Math.cos(walk * 6)) * .019 * movement * sprint, recoil * .06);
+                pose.mulPose(Axis.XP.rotationDegrees(-2.3f * recoil + (actor.isSprinting() ? 6 : 0)));
+                pose.mulPose(Axis.ZP.rotationDegrees(Mth.sin(walk * 6) * movement * sprint * 1.8f));
                 vanilla.narrate$drawHand(mirror, InteractionHand.MAIN_HAND, held, partial, actor.getAttackAnim(partial),
                         equip, pose, buffers, light);
                 if (!view.offhand().isEmpty()) vanilla.narrate$drawHand(mirror, InteractionHand.OFF_HAND, view.offhand(), partial,
@@ -205,36 +210,46 @@ public final class NarrateCamera {
         }
         var perspective = mirror.getMainArm() == HumanoidArm.LEFT
                 ? ItemDisplayContext.FIRST_PERSON_LEFT_HAND : ItemDisplayContext.FIRST_PERSON_RIGHT_HAND;
-        gunRenderer.visualUpdate(held);
-        gunRenderer.renderFirstPerson(mirror, held, perspective, pose, buffers, light, partial);
+        // renderFirstPerson advances the animation itself. Its jump sway divides by partial tick.
+        gunRenderer.renderFirstPerson(mirror, held, perspective, pose, buffers, light, Math.max(partial, .0001f));
         return true;
     }
 
     private static final class Mirror extends LocalPlayer {
         private final AbstractClientPlayer actor;
+        private int lastPoseTick = Integer.MIN_VALUE;
 
         Mirror(Minecraft client, AbstractClientPlayer actor) {
             super(client, client.level, client.getConnection(), client.player.getStats(), client.player.getRecipeBook(),
                     false, false);
             this.actor = actor;
             input = new Input();
-            xBobO = xBob = actor.getXRot();
-            yBobO = yBob = actor.getYRot();
         }
 
-        void sync(AbstractClientPlayer actor, View view, float aiming) {
+        void sync(View view) {
             getInventory().selected = 0;
             getInventory().setItem(0, view.held());
             getInventory().offhand.set(0, view.offhand());
             setPos(actor.getX(), actor.getY(), actor.getZ());
-            setYRot(actor.getYRot());
-            setXRot(actor.getXRot());
-            yRotO = actor.yRotO;
-            xRotO = actor.xRotO;
-            xBobO = xBob;
-            yBobO = yBob;
-            xBob = Mth.lerp(.25f, xBob, actor.getXRot());
-            yBob = Mth.rotLerp(.25f, yBob, actor.getYRot());
+            // Entity interpolates the eye position from xo/yo/zo. TaCZ also reads xOld/yOld/zOld.
+            xo = actor.xo;
+            yo = actor.yo;
+            zo = actor.zo;
+            xOld = actor.xOld;
+            yOld = actor.yOld;
+            zOld = actor.zOld;
+            if (lastPoseTick != actor.tickCount) {
+                setXRot(actor.getViewXRot(1));
+                setYRot(actor.getViewYRot(1));
+                xRotO = actor.getViewXRot(0);
+                yRotO = getYRot() + Mth.wrapDegrees(actor.getViewYRot(0) - getYRot());
+                boolean consecutive = actor.tickCount == lastPoseTick + 1;
+                xBobO = consecutive ? xBob : xRotO;
+                yBobO = consecutive ? yRotO + Mth.wrapDegrees(yBob - yRotO) : yRotO;
+                xBob = Mth.lerp(.25f, xBobO, getXRot());
+                yBob = Mth.lerp(.25f, yBobO, getYRot());
+                lastPoseTick = actor.tickCount;
+            }
             setOnGround(actor.onGround());
             setPose(actor.getPose());
             setSprinting(actor.isSprinting());
@@ -246,11 +261,19 @@ public final class NarrateCamera {
                 if (!isUsingItem() || getUsedItemHand() != actor.getUsedItemHand()) startUsingItem(actor.getUsedItemHand());
             } else if (isUsingItem()) stopUsingItem();
             var operator = IClientPlayerGunOperator.fromLocalPlayer(this).getDataHolder();
+            float aiming = aiming(view);
             operator.clientAimingProgress = aiming;
             operator.clientIsAiming = aiming > .5;
             operator.clientShootTimestamp = shotAt == 0 ? 0 : System.currentTimeMillis() - Math.max(0, Util.getMillis() - shotAt);
         }
 
+        // Overrides the method TaCZ mixes into LocalPlayer. The broadcast has already interpolated ADS.
+        public float getClientAimingProgress(float partial) {
+            return IClientPlayerGunOperator.fromLocalPlayer(this).getDataHolder().clientAimingProgress;
+        }
+
+        @Override public float getViewXRot(float partial) { return Mth.lerp(partial, xRotO, getXRot()); }
+        @Override public float getViewYRot(float partial) { return Mth.lerp(partial, yRotO, getYRot()); }
         @Override public ResourceLocation getSkinTextureLocation() { return actor.getSkinTextureLocation(); }
         @Override public String getModelName() { return actor.getModelName(); }
         @Override public HumanoidArm getMainArm() { return actor.getMainArm(); }
