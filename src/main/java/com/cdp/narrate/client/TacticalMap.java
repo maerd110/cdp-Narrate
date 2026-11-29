@@ -1,6 +1,7 @@
 package com.cdp.narrate.client;
 
 import com.cdp.narrate.NarrateMod;
+import com.cdp.narrate.NarrateNetwork;
 import com.cdp.narrate.NarrateNetwork.Actor;
 import com.cdp.narrate.NarrateNetwork.Broadcast;
 import com.cdp.narrate.NarrateNetwork.Terrain;
@@ -14,7 +15,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 final class TacticalMap {
@@ -22,17 +25,59 @@ final class TacticalMap {
     private static final int PAGE_SIZE = 512;
     private static final int ALLY = 0xFF66D7EB, ENEMY = 0xFFFF776B, INK = 0xFF131C24;
     private static final Map<UUID, Actor> previousActors = new HashMap<>();
-    private static final Map<Long, Page> pages = new HashMap<>();
-    private static int ceiling;
+    private static Raster visible;
+    private static Raster pending;
 
     private record Page(int x, int z, int width, int height, ResourceLocation id, DynamicTexture texture) {
-        static Page create(int x, int z, int width, int height) {
-            var id = NarrateMod.id("room_map/" + x + "_" + z);
+        static Page create(int ceiling, int x, int z, int width, int height) {
+            var id = NarrateMod.id("room_map/" + ceiling + "/" + x + "_" + z);
             var texture = new DynamicTexture(new NativeImage(width, height, true));
             texture.setFilter(false, false);
             Minecraft.getInstance().getTextureManager().register(id, texture);
             return new Page(x, z, width, height, id, texture);
         }
+    }
+
+    private static final class Raster {
+        private final int ceiling, width, height;
+        private final long tileCount;
+        private final Map<Long, Page> pages = new HashMap<>();
+        private final Set<Long> tiles = new HashSet<>();
+
+        Raster(int ceiling, int width, int height) {
+            this.ceiling = ceiling;
+            this.width = width;
+            this.height = height;
+            tileCount = (long) ((width - 1) / NarrateNetwork.TILE_SIZE + 1)
+                    * ((height - 1) / NarrateNetwork.TILE_SIZE + 1);
+        }
+
+        void load(Terrain tile) {
+            if (!tiles.add(key(tile.offsetX(), tile.offsetZ()))) return;
+            int x = tile.offsetX() / PAGE_SIZE * PAGE_SIZE, z = tile.offsetZ() / PAGE_SIZE * PAGE_SIZE;
+            var page = pages.computeIfAbsent(key(x, z), unused -> Page.create(ceiling, x, z,
+                    Math.min(PAGE_SIZE, width - x), Math.min(PAGE_SIZE, height - z)));
+            int u = tile.offsetX() - x, v = tile.offsetZ() - z;
+            var image = page.texture().getPixels();
+            for (int row = 0; row < tile.height(); row++) {
+                for (int col = 0; col < tile.width(); col++) {
+                    int argb = tile.pixels()[row * tile.width() + col];
+                    int abgr = argb & 0xFF00FF00 | (argb & 255) << 16 | argb >>> 16 & 255;
+                    image.setPixelRGBA(u + col, v + row, abgr);
+                }
+            }
+            page.texture().bind();
+            image.upload(0, u, v, u, v, tile.width(), tile.height(), false, false);
+        }
+
+        boolean complete() { return tiles.size() == tileCount; }
+
+        void release() {
+            var textures = Minecraft.getInstance().getTextureManager();
+            for (var page : pages.values()) textures.release(page.id());
+        }
+
+        private static long key(int x, int z) { return ((long) x << 32) | (z & 0xffffffffL); }
     }
 
     private TacticalMap() {}
@@ -51,45 +96,38 @@ final class TacticalMap {
     static void load(Broadcast frame, Terrain tile) {
         int mapWidth = Mth.ceil(frame.minX() + frame.width()) - Mth.floor(frame.minX());
         int mapHeight = Mth.ceil(frame.minZ() + frame.depth()) - Mth.floor(frame.minZ());
-        if (tile.width() > mapWidth - tile.offsetX() || tile.height() > mapHeight - tile.offsetZ()) return;
-        if (ceiling != tile.ceiling()) {
-            clearPages();
-            ceiling = tile.ceiling();
+        int size = NarrateNetwork.TILE_SIZE;
+        if (tile.width() != Math.min(size, mapWidth - tile.offsetX())
+                || tile.height() != Math.min(size, mapHeight - tile.offsetZ())) return;
+        if (visible == null) visible = new Raster(tile.ceiling(), mapWidth, mapHeight);
+        if (visible.ceiling == tile.ceiling()) {
+            if (!visible.complete()) visible.load(tile);
+            return;
         }
-        int x = tile.offsetX() / PAGE_SIZE * PAGE_SIZE, z = tile.offsetZ() / PAGE_SIZE * PAGE_SIZE;
-        long key = ((long) x << 32) | (z & 0xffffffffL);
-        var page = pages.computeIfAbsent(key, unused -> Page.create(x, z,
-                Math.min(PAGE_SIZE, mapWidth - x), Math.min(PAGE_SIZE, mapHeight - z)));
-        int u = tile.offsetX() - x, v = tile.offsetZ() - z;
-        var image = page.texture().getPixels();
-        for (int row = 0; row < tile.height(); row++) {
-            for (int col = 0; col < tile.width(); col++) {
-                int argb = tile.pixels()[row * tile.width() + col];
-                int abgr = argb & 0xFF00FF00 | (argb & 255) << 16 | argb >>> 16 & 255;
-                image.setPixelRGBA(u + col, v + row, abgr);
-            }
+        // Keep the last visible floor while its replacement arrives. Initial terrain can appear incrementally.
+        if (pending == null || pending.ceiling != tile.ceiling()) {
+            if (pending != null) pending.release();
+            pending = new Raster(tile.ceiling(), mapWidth, mapHeight);
         }
-        page.texture().bind();
-        image.upload(0, u, v, u, v, tile.width(), tile.height(), false, false);
-    }
-
-    private static void clearPages() {
-        var textures = Minecraft.getInstance().getTextureManager();
-        for (var page : pages.values()) textures.release(page.id());
-        pages.clear();
+        pending.load(tile);
+        if (pending.complete()) {
+            visible.release();
+            visible = pending;
+            pending = null;
+        }
     }
 
     static void clearTexture() {
-        clearPages();
+        if (visible != null) visible.release();
+        if (pending != null) pending.release();
+        visible = pending = null;
         MapLayer.release();
     }
 
     static Layout layout(Broadcast data, int width, int height) {
         Actor watched = data.free() || data.view() == null ? null : NarrateHud.findActor(data, data.view().target());
         boolean follow = watched != null && watched.entity() >= 0 && BroadcastOption.mapMode() == BroadcastOption.MapMode.FOLLOW;
-        int side = follow
-                ? Mth.clamp(Math.round(Math.min(width * .25f, height * .42f)), 100, 134)
-                : Mth.clamp(Math.round(Math.min(width * .33f, height * .54f)), 134, 204);
+        int side = Mth.clamp(Math.round(Math.min(width * .25f, height * .42f)), 100, 134);
         return new Layout(11, height - side - 7, side, side, follow, watched);
     }
 
@@ -126,7 +164,7 @@ final class TacticalMap {
                 ? MapProjection.follow(anchor.x(), anchor.z(), anchor.yaw(), side, side, Math.max(data.width(), data.depth()))
                 : MapProjection.overview(data, side - 10, side - 10);
         MapLayer.clip(g, layout, left, upper, side);
-        if (!pages.isEmpty() && data.mapCeiling() == ceiling) {
+        if (visible != null) {
             drawTerrain(g, projection, data, cx, cy, side);
         } else {
             g.drawCenteredString(font, label("map_loading"), (int) cx, upper + 4, 0xFFB8C7CE);
@@ -154,7 +192,7 @@ final class TacticalMap {
     private static void drawTerrain(GuiGraphics g, MapProjection p, Broadcast data, double cx, double cy, int side) {
         int originX = Mth.floor(data.minX()), originZ = Mth.floor(data.minZ());
         var pose = g.pose();
-        for (var page : pages.values()) {
+        for (var page : visible.pages.values()) {
             double x = originX + page.x(), z = originZ + page.z();
             double midX = x + page.width() / 2d, midZ = z + page.height() / 2d;
             double reach = (side + Math.hypot(page.width(), page.height()) * p.pixelsPerBlock) / 2;

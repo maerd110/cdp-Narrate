@@ -1,5 +1,7 @@
 package com.cdp.narrate.client;
 
+import com.cdp.codpattern.app.match.model.ModePlayerValue;
+import com.cdp.codpattern.client.ClientModeRuntimeState;
 import com.cdp.narrate.NarrateNetwork.*;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.tacz.guns.api.TimelessAPI;
@@ -62,6 +64,8 @@ final class NarrateHud {
     private static int drawHeader(GuiGraphics g, Broadcast data, int width, int height) {
         boolean scores = BroadcastOption.SCOREBOARD.enabled(), roster = BroadcastOption.ROSTER.enabled();
         if (!scores && !roster) return 0;
+        var control = scores ? data.control() : null;
+        int scoreHeight = control == null ? 26 : 38;
         int middle = width / 2, scoreWidth = scores ? Math.min(98, Math.max(65, width / 9)) : 0;
         int next = 7, timerY = next;
         for (int i = 0; i < data.teams().size(); i += 2) {
@@ -72,11 +76,15 @@ final class NarrateHud {
             int size = Mth.clamp(limit / Math.max(1, count) - 4, 11, 24);
             int perRow = Math.max(1, limit / (size + 4));
             if (scores) {
-                score(g, left, middle - scoreWidth - 3, next, scoreWidth, true, teamColor(i));
-                if (right != null) score(g, right, middle + 3, next, scoreWidth, false, teamColor(i + 1));
-                timerY = next + 28;
+                score(g, left, middle - scoreWidth - 3, next, scoreWidth, scoreHeight, true, teamColor(i));
+                if (right != null) score(g, right, middle + 3, next, scoreWidth, scoreHeight, false, teamColor(i + 1));
+                if (control != null) {
+                    lives(g, middle - scoreWidth - 3, next, scoreWidth, true, control.redAttacks(), control.redLives());
+                    lives(g, middle + 3, next, scoreWidth, false, !control.redAttacks(), control.blueLives());
+                }
+                timerY = next + scoreHeight;
             }
-            int rowHeight = scores ? 26 : 0;
+            int rowHeight = scores ? scoreHeight : 0;
             if (roster && count > 0) {
                 portraits(g, left, data, middle - scoreWidth - 6, next, size, perRow, true, teamColor(i));
                 if (right != null) portraits(g, right, data, middle + scoreWidth + 6, next, size, perRow, false, teamColor(i + 1));
@@ -86,21 +94,55 @@ final class NarrateHud {
             if (next > height / 4) break;
         }
         if (!scores) return next == 7 ? 0 : next;
-        int seconds = Math.max(0, (data.time() + 19) / 20);
-        String timer = String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
+        if (control != null) {
+            return Math.max(next, controlFooter(g, control, middle, timerY, scoreWidth, data.phase(), data.time()));
+        }
+        timerY += 2;
+        int ticks = data.time();
+        Component sndStatus = null;
+        if (data.room().startsWith("searchanddestroy|")) {
+            var state = ClientModeRuntimeState.snapshot(data.room()).orElse(null);
+            if (state != null) {
+                var values = state.playerValues();
+                String round = values.getOrDefault("round", ModePlayerValue.ofString("1")).value();
+                if (round.equals("0")) round = "1";
+                boolean planted = values.getOrDefault("bombState", ModePlayerValue.ofString("")).value().equals("PLANTED");
+                if (planted) {
+                    var fuse = values.get("fuseRemaining");
+                    if (fuse != null && fuse.type() == ModePlayerValue.Type.INT) ticks = Integer.parseInt(fuse.value());
+                    String site = values.getOrDefault("bombSite", ModePlayerValue.ofString("")).value();
+                    sndStatus = Component.translatable("hud.cdp_narrate.snd_planted", round, site);
+                } else {
+                    String phase = switch (state.phaseKey()) {
+                        case "PLAYING" -> "playing";
+                        case "ROUND_RESOLVED", "ROUND_END" -> "round_end";
+                        case "ENDED" -> "ended";
+                        default -> "warmup";
+                    };
+                    sndStatus = Component.translatable("hud.codpattern_snd.round", round,
+                            Component.translatable("hud.codpattern_snd.phase." + phase));
+                }
+            }
+        }
+        String timer = clock(ticks);
         g.fill(middle - 20, timerY, middle + 20, timerY + 13, 0xB1111920);
         g.drawCenteredString(font(), timer, middle, timerY + 2, color(WHITE));
-        return Math.max(timerY + 14, next);
+        if (sndStatus != null) {
+            int statusWidth = font().width(sndStatus) + 10;
+            g.fill(middle - statusWidth / 2, timerY + 14, middle + (statusWidth + 1) / 2, timerY + 27, 0xB1111920);
+            g.drawCenteredString(font(), sndStatus, middle, timerY + 16, color(WHITE));
+        }
+        return Math.max(timerY + (sndStatus == null ? 14 : 28), next);
     }
 
-    private static void score(GuiGraphics g, Team team, int x, int y, int w, boolean left, int accent) {
+    private static void score(GuiGraphics g, Team team, int x, int y, int w, int height, boolean left, int accent) {
         g.drawManaged(() -> {
             for (int col = 0; col < w; col++) {
                 float t = col / (float) Math.max(1, w - 1);
                 if (!left) t = 1 - t;
                 int alpha = Math.round(14 + 241 * t * t);
-                g.fill(x + col, y, x + col + 1, y + 26, alpha << 24 | accent);
-                g.fill(x + col, y + 25, x + col + 1, y + 26, alpha << 24 | 0xFFFFFF);
+                g.fill(x + col, y, x + col + 1, y + height, alpha << 24 | accent);
+                g.fill(x + col, y + height - 1, x + col + 1, y + height, alpha << 24 | 0xFFFFFF);
             }
         });
         String value = Integer.toString(team.score());
@@ -110,6 +152,50 @@ final class NarrateHud {
         int space = w - 29;
         label = font().plainSubstrByWidth(label, space);
         g.drawString(font(), label, left ? x + 4 : x + w - 4 - font().width(label), y + 9, color(WHITE), true);
+    }
+
+    private static String clock(int ticks) {
+        int seconds = Math.max(0, (ticks + 19) / 20);
+        return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
+    }
+
+    private static void lives(GuiGraphics g, int x, int y, int width, boolean left, boolean attack, int remaining) {
+        g.fill(x, y + 23, x + width, y + 37, 0x43121B24);
+        String info = label(attack ? "control_attack" : "control_defend", remaining).getString();
+        float scale = Math.min(.85f, (width - 10f) / Math.max(1, font().width(info)));
+        float anchor = left ? x + 5 : x + width - 5 - font().width(info) * scale;
+        drawScaled(g, info, anchor, y + 27, scale, color(WHITE));
+    }
+
+    private static int controlFooter(GuiGraphics g, ControlStatus info, int middle, int y, int teamWidth, String phase, int ticks) {
+        int left = middle - teamWidth - 3, right = middle + teamWidth + 3;
+        g.fill(left, y, right, y + 34, 0xDA18222B);
+        g.fill(left + 4, y + 13, right - 4, y + 14, LINE);
+        g.fill(middle, y + 16, middle + 1, y + 31, LINE);
+        String status = info.phase().getString();
+        if (phase.equals("COUNTDOWN")) status = status + "  " + clock(ticks);
+        String line = label("control_round", info.round(), status).getString();
+        g.drawCenteredString(font(), font().plainSubstrByWidth(line, right - left - 12), middle, y + 3, color(WHITE));
+        controlSite(g, "A", info.siteA(), left + 6, y + 17, middle - left - 11);
+        controlSite(g, "B", info.siteB(), middle + 6, y + 17, right - middle - 12);
+        return y + 36;
+    }
+
+    private static void controlSite(GuiGraphics g, String key, ControlSite site, int x, int y, int width) {
+        g.drawString(font(), key, x, y, color(site.color()), false);
+        String count = site.segments() + "/" + site.goal();
+        int countWidth = font().width(count);
+        String status = font().plainSubstrByWidth(site.status().getString(), Math.max(0, width - 14 - countWidth));
+        g.drawString(font(), status, x + 11, y, color(WHITE), false);
+        g.drawString(font(), count, x + width - countWidth, y, color(MUTED), false);
+        int segments = Math.max(1, site.goal());
+        for (int segment = 0; segment < segments; segment++) {
+            int start = x + segment * width / segments;
+            int end = x + (segment + 1) * width / segments - (segment + 1 < segments ? 2 : 0);
+            float fill = Mth.clamp(site.progress() * segments - segment, 0, 1);
+            g.fill(start, y + 11, end, y + 14, 0xFF38434B);
+            if (fill > 0) g.fill(start, y + 11, start + Math.round((end - start) * fill), y + 14, color(site.color()));
+        }
     }
 
     private static void portraits(GuiGraphics g, Team team, Broadcast data, int edge, int y, int size, int perRow,
@@ -191,7 +277,8 @@ final class NarrateHud {
         var player = findActor(data, view.target());
         if (player == null) return width;
         int w = Mth.clamp(Math.round(width * .275f), 156, 218);
-        int h = 89, x = width - MARGIN - 3 - w, y = height - h - 6;
+        boolean showStatus = NativeModeHud.hasMode(data);
+        int h = showStatus ? 110 : 89, x = width - MARGIN - 3 - w, y = height - h - 6;
         int accent = teamColor(data, view.team());
         int rewardsWidth = Math.min(76, w * 2 / 5), div = x + w - rewardsWidth;
         panel(g, x, y, w, h);
@@ -199,6 +286,14 @@ final class NarrateHud {
         int p = x + 7;
         Team team = data.teams().stream().filter(candidate -> candidate.key().equals(view.team())).findFirst().orElse(null);
         String label = team == null ? view.team() : Component.translatable(team.label()).getString();
+        if (data.room().startsWith("searchanddestroy|")) {
+            var state = ClientModeRuntimeState.snapshot(data.room()).orElse(null);
+            var role = state == null ? null : state.playerValues().get("role");
+            if (role != null && (role.value().equals("attack") || role.value().equals("defend"))) {
+                label = Component.translatable("hud.codpattern_snd.team_role", label,
+                        Component.translatable("hud.codpattern_snd." + role.value())).getString();
+            }
+        }
         String name = font().plainSubstrByWidth(player.name(), w - font().width(label) - 25);
         g.drawString(font(), name, p, y + 6, color(WHITE), false);
         g.drawString(font(), label, p + font().width(name) + 10, y + 6, color(accent), false);
@@ -217,7 +312,7 @@ final class NarrateHud {
             var reward = i < view.rewards().size() ? view.rewards().get(i) : null;
             boolean ready = reward != null && reward.ready();
             int side = div + i * slotWidth + 1;
-            int slotTop = y + 22, slotBottom = y + h - 5;
+            int slotTop = y + 22, slotBottom = y + 84;
             g.fill(side, slotTop, side + slotWidth - 2, slotBottom, ready ? 0xC456684B : 0xA22C3943);
             g.renderOutline(side, slotTop, slotWidth - 2, slotBottom - slotTop, ready ? 0xE6C9D99E : 0x715E707B);
             if (reward != null && reward.id() != null) {
@@ -226,7 +321,24 @@ final class NarrateHud {
                         iconSize, ready ? 1 : .37f);
             } else g.drawCenteredString(font(), "—", side + (slotWidth - 2) / 2, slotTop + 26, 0xFF647580);
         }
+        if (showStatus) drawStatus(g, view, p, y + 88, x + w - 5);
         return x;
+    }
+
+    private static void drawStatus(GuiGraphics g, View view, int x, int y, int right) {
+        int healthWidth = right - x - 71;
+        g.fill(x, y + 12, x + healthWidth, y + 16, 0xFF34424D);
+        float ratio = Mth.clamp(view.health() / Math.max(1, view.maxHealth()), 0, 1);
+        g.fill(x, y + 12, x + Math.round(healthWidth * ratio), y + 16, ratio < .3f ? 0xFFE46459 : 0xFFB1DCC9);
+        g.drawString(font(), Math.round(view.health()) + "/" + Math.round(view.maxHealth()), x, y + 2, color(WHITE), false);
+        for (int slot = 0; slot < view.throwables().size(); slot++) {
+            int left = right - 33 * (view.throwables().size() - slot);
+            ItemStack item = view.throwables().get(slot);
+            int tint = slot == view.activeThrowable() ? 0xFFF8D27B : color(MUTED);
+            g.renderOutline(left, y, 32, 17, tint);
+            if (!item.isEmpty()) g.renderItem(item, left + 1, y);
+            g.drawString(font(), Integer.toString(item.getCount()), left + 19, y + 5, tint, false);
+        }
     }
 
     private static void stat(GuiGraphics g, String key, int value, int x, int y) {
@@ -248,6 +360,13 @@ final class NarrateHud {
                 labelScale, color(shown ? WHITE : MUTED));
         if (weapon.ammo() >= 0) {
             String count = weapon.ammo() + "/" + weapon.reserve();
+            var gun = IGun.getIGunOrNull(item);
+            if (gun != null && gun.getFireMode(item) != null) {
+                String mode = label("fire_" + gun.getFireMode(item).name().toLowerCase(Locale.ROOT)).getString();
+                if ((font().width(mode) + font().width(count) + 8) * .78f <= space) {
+                    drawScaled(g, mode, labelX, y + 13, .78f, color(MUTED));
+                }
+            }
             drawScaled(g, count, x + width - font().width(count) * .78f, y + 13, .78f, color(MUTED));
         }
     }

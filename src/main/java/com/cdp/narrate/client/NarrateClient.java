@@ -61,6 +61,7 @@ public final class NarrateClient {
     }
 
     public static boolean active() { return frame != null; }
+    public static String broadcastRoom() { return frame == null ? null : frame.room(); }
     static Broadcast frame() { return frame; }
     static Broadcast previous() { return previous; }
     static float interpolation() { return Math.min(1, (Util.getMillis() - updated) / 100f); }
@@ -210,6 +211,10 @@ public final class NarrateClient {
         if (frame == null) return;
         var id = event.getOverlay().id();
         if (id.equals(HUD)) return;
+        if (NativeModeHud.drawOverlay(event)) {
+            event.setCanceled(true);
+            return;
+        }
         if (id.getNamespace().equals("minecraft") && switch (id.getPath()) {
             case "subtitles", "debug_text" -> true;
             case "chat_panel" -> Minecraft.getInstance().screen instanceof net.minecraft.client.gui.screens.ChatScreen;

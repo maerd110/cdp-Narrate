@@ -6,27 +6,34 @@ import com.cdp.codpattern.app.match.port.ModeRoomReadPort;
 import com.cdp.codpattern.app.match.runtime.termination.RoomTerminationService;
 import com.cdp.codpattern.app.match.service.ModeRoomInteractionService;
 import com.cdp.codpattern.compat.fpsmatch.FpsMatchGatewayProvider;
+import com.cdp.codpattern.core.throwable.ThrowableInventoryService;
 import com.cdp.codpattern.fpsmatch.room.PlayerInfo;
 import com.cdp.codpattern.fpsmatch.room.CodTdmRoomManager;
 import com.cdp.codpattern.network.match.JoinRoomResultPacket;
 import com.cdp.codpattern.network.match.LeaveRoomResultPacket;
+import com.cdp.codpattern.network.match.ModeRuntimeStatePacket;
 import com.cdp.narrate.NarrateNetwork.*;
 import com.tacz.guns.api.entity.IGunOperator;
 import com.tacz.guns.api.event.common.GunFireEvent;
 import com.tacz.guns.api.event.common.GunReloadEvent;
 import com.tacz.guns.api.item.IGun;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSoundPacket;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -63,6 +70,7 @@ public final class NarrateServer {
         UUID match;
         String team;
         boolean free;
+        ControlPresentation control;
         TerrainSurvey.Cursor terrain = new TerrainSurvey.Cursor();
 
         Seat(RoomId room, String name, String previousTeam) {
@@ -312,10 +320,19 @@ public final class NarrateServer {
         ServerPlayer camera = seat.free || target == null ? player : target;
         int eyeBlockY = (int) Math.floor(camera.getEyeY());
         var terrainSurvey = survey(match, level, bounds);
-        int ceiling = terrainSurvey.ceiling(eyeBlockY);
-        NarrateNetwork.send(player, new Broadcast(room.roomId().encode(), room.getRemainingTimeTicks(),
+        int ceiling = seat.terrain.stableHeight(terrainSurvey.ceiling(eyeBlockY), player.server.getTickCount());
+        if (seat.control == null && room.gameType().equals("control")) seat.control = ControlPresentation.open(player, room.roomId());
+        var control = seat.control == null ? null : seat.control.snapshot();
+        NarrateNetwork.send(player, new Broadcast(room.roomId().encode(), room.phaseName(), room.getRemainingTimeTicks(),
                 seat.free, bounds.minX, bounds.minZ, Math.max(1, bounds.getXsize()), Math.max(1, bounds.getZsize()),
-                ceiling, eyeBlockY, teams, view));
+                ceiling, eyeBlockY, teams, view, control));
+        switch (room.gameType()) {
+            case "hardpoint", "searchanddestroy" -> {
+                var perspective = target == null ? player : target;
+                gateway().findRoomRuntimeStatePort(room.roomId()).ifPresent(port -> ModNetworkChannel.sendToPlayer(
+                        new ModeRuntimeStatePacket(port.runtimeStateSnapshot(perspective)), player));
+            }
+        }
         long focus = terrainSurvey.tileAt(camera.getBlockX(), camera.getBlockZ());
         long nextTile = seat.terrain.request(ceiling, view == null ? null : view.target(), focus, terrainSurvey.tileCount());
         if (nextTile >= 0) {
@@ -436,7 +453,10 @@ public final class NarrateServer {
         var rewards = StreakAccess.read(player, totals == null ? 0 : totals.streak);
         return new View(player.getUUID(), team == null ? "" : team, rewards.streak(), gunner.getSynAimingProgress(),
                 reload != null && reload.getCountDown() > 0, player.getMainHandItem().copy(), player.getOffhandItem().copy(),
-                weapon(player.getInventory().getItem(0)), weapon(player.getInventory().getItem(1)), rewards.rewards());
+                weapon(player.getInventory().getItem(0)), weapon(player.getInventory().getItem(1)), rewards.rewards(),
+                player.getHealth(), player.getMaxHealth(), ThrowableInventoryService.getActiveSlot(player),
+                List.of(ThrowableInventoryService.getDisplayStack(player, 0).copy(),
+                        ThrowableInventoryService.getDisplayStack(player, 1).copy()));
     }
 
     private static Weapon weapon(ItemStack item) {
@@ -516,11 +536,48 @@ public final class NarrateServer {
 
     private static void leaveMatch(ServerPlayer player, Seat seat) {
         boolean open = seat.match != null;
+        seat.control = null;
         seat.match = seat.target = null;
         seat.team = null;
         seat.free = false;
         restore(player);
         if (open) NarrateNetwork.send(player, Broadcast.END);
+    }
+
+    public static List<ServerPlayer> controlResultViewers(ServerPlayer recipient, String mapName) {
+        var room = RoomId.of("control", mapName);
+        return SEATS.entrySet().stream().filter(entry -> entry.getValue().match != null && entry.getValue().room.equals(room))
+                .map(entry -> recipient.server.getPlayerList().getPlayer(entry.getKey()))
+                .filter(viewer -> viewer != null && viewer != recipient && NarrateNetwork.supported(viewer))
+                .toList();
+    }
+
+    public static RoomId sndRoom(ServerPlayer operator) {
+        return gateway().findPlayerRoomReadPort(operator).filter(room -> room.gameType().equals("searchanddestroy"))
+                .map(ModeRoomReadPort::roomId).orElse(null);
+    }
+
+    public static void playSndCue(RoomId room, ServerLevel level, SoundEvent sound, SoundSource source,
+                                  float volume, Vec3 position) {
+        if (room == null || sound == null) return;
+        Match match = MATCHES.get(room);
+        if (match == null) return;
+        var holder = BuiltInRegistries.SOUND_EVENT.wrapAsHolder(sound);
+        double range = sound.getRange(volume);
+        for (var entry : SEATS.entrySet()) {
+            Seat seat = entry.getValue();
+            if (!seat.room.equals(room) || !match.generation.equals(seat.match)) continue;
+            ServerPlayer viewer = level.getServer().getPlayerList().getPlayer(entry.getKey());
+            if (viewer == null || viewer.serverLevel() != level || !NarrateNetwork.supported(viewer)
+                    || viewer.connection == null) continue;
+            Vec3 listener = viewer.getCamera().getEyePosition();
+            // Nearby viewers already receive the original positional sound from the level.
+            if (position != null && viewer.distanceToSqr(position) < range * range
+                    && listener.distanceToSqr(position) < range * range) continue;
+            float gain = position == null ? volume : volume * .65f;
+            viewer.connection.send(new ClientboundSoundPacket(holder, source, listener.x, listener.y, listener.z,
+                    gain, 1f, level.random.nextLong()));
+        }
     }
 
     private static void restore(ServerPlayer player) {
@@ -555,11 +612,12 @@ public final class NarrateServer {
     }
 
     private static boolean active(ModeRoomReadPort room) {
-        return room.isStarted() && !room.isWaitingPhase() && !"ENDED".equals(room.phaseName());
+        return room.isStarted() && !room.isWaitingPhase();
     }
 
     private static Match running(MinecraftServer server, ModeRoomReadPort room) {
         if (!active(room)) return null;
+        if ("ENDED".equals(room.phaseName())) return MATCHES.get(room.roomId());
         var service = RoomTerminationService.get(server);
         var generation = service.generation(room.roomId());
         if (!service.valid(room.roomId(), generation)) return null;

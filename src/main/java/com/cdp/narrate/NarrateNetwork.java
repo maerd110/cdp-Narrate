@@ -2,6 +2,7 @@ package com.cdp.narrate;
 
 import com.cdp.narrate.client.NarrateClient;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
@@ -17,7 +18,7 @@ import java.util.UUID;
 import java.util.function.Function;
 
 public final class NarrateNetwork {
-    private static final String PROTOCOL = "3";
+    private static final String PROTOCOL = "5";
     public static final int TILE_SIZE = 64;
     static final int TEAM_LIMIT = 16;
     public static final int ROSTER_LIMIT = 256;
@@ -128,7 +129,8 @@ public final class NarrateNetwork {
     }
 
     public record View(UUID target, String team, int streak, float aiming, boolean reloading,
-                       ItemStack held, ItemStack offhand, Weapon primary, Weapon secondary, List<Reward> rewards) {
+                       ItemStack held, ItemStack offhand, Weapon primary, Weapon secondary, List<Reward> rewards,
+                       float health, float maxHealth, int activeThrowable, List<ItemStack> throwables) {
         void write(FriendlyByteBuf b) {
             b.writeUUID(target).writeUtf(team, 128).writeVarInt(streak).writeFloat(aiming).writeBoolean(reloading);
             b.writeItem(held).writeItem(offhand);
@@ -136,31 +138,63 @@ public final class NarrateNetwork {
             secondary.write(b);
             b.writeVarInt(rewards.size());
             rewards.forEach(reward -> reward.write(b));
+            b.writeFloat(health).writeFloat(maxHealth);
+            b.writeVarInt(activeThrowable);
+            b.writeCollection(throwables, FriendlyByteBuf::writeItem);
         }
 
         static View read(FriendlyByteBuf b) {
             return new View(b.readUUID(), b.readUtf(128), b.readVarInt(), b.readFloat(), b.readBoolean(),
-                    b.readItem(), b.readItem(), Weapon.read(b), Weapon.read(b), list(b, 3, Reward::read));
+                    b.readItem(), b.readItem(), Weapon.read(b), Weapon.read(b), list(b, 3, Reward::read),
+                    b.readFloat(), b.readFloat(), b.readVarInt(), list(b, 2, FriendlyByteBuf::readItem));
         }
     }
 
-    public record Broadcast(String room, int time, boolean free, double minX, double minZ, double width, double depth,
-                            int mapCeiling, int eyeBlockY, List<Team> teams, View view) {
-        static final Broadcast END = new Broadcast("", 0, false, 0, 0, 1, 1, 0, 0, List.of(), null);
+    public record ControlSite(Component status, int segments, int goal, float progress, int color) {
+        void write(FriendlyByteBuf b) {
+            b.writeComponent(status).writeVarInt(segments).writeVarInt(goal).writeFloat(progress);
+            b.writeInt(color);
+        }
+
+        static ControlSite read(FriendlyByteBuf b) {
+            return new ControlSite(b.readComponent(), b.readVarInt(), b.readVarInt(), b.readFloat(), b.readInt());
+        }
+    }
+
+    public record ControlStatus(int round, Component phase, boolean redAttacks, int redLives, int blueLives,
+                                ControlSite siteA, ControlSite siteB) {
+        void write(FriendlyByteBuf b) {
+            b.writeVarInt(round).writeComponent(phase).writeBoolean(redAttacks);
+            b.writeVarInt(redLives).writeVarInt(blueLives);
+            siteA.write(b);
+            siteB.write(b);
+        }
+
+        static ControlStatus read(FriendlyByteBuf b) {
+            return new ControlStatus(b.readVarInt(), b.readComponent(), b.readBoolean(), b.readVarInt(), b.readVarInt(),
+                    ControlSite.read(b), ControlSite.read(b));
+        }
+    }
+
+    public record Broadcast(String room, String phase, int time, boolean free, double minX, double minZ, double width, double depth,
+                            int mapCeiling, int eyeBlockY, List<Team> teams, View view, ControlStatus control) {
+        static final Broadcast END = new Broadcast("", "", 0, false, 0, 0, 1, 1, 0, 0, List.of(), null, null);
 
         void write(FriendlyByteBuf b) {
-            b.writeUtf(room, 256).writeVarInt(time).writeBoolean(free).writeDouble(minX).writeDouble(minZ)
+            b.writeUtf(room, 256).writeUtf(phase, 64).writeVarInt(time).writeBoolean(free).writeDouble(minX).writeDouble(minZ)
                     .writeDouble(width).writeDouble(depth);
             b.writeVarInt(mapCeiling).writeVarInt(eyeBlockY);
             b.writeVarInt(teams.size());
             teams.forEach(team -> team.write(b));
             b.writeBoolean(view != null);
             if (view != null) view.write(b);
+            b.writeOptional(java.util.Optional.ofNullable(control), (buf, status) -> status.write(buf));
         }
 
         static Broadcast read(FriendlyByteBuf b) {
-            return new Broadcast(b.readUtf(256), b.readVarInt(), b.readBoolean(), b.readDouble(), b.readDouble(),
-                    b.readDouble(), b.readDouble(), b.readVarInt(), b.readVarInt(), list(b, TEAM_LIMIT, Team::read), b.readBoolean() ? View.read(b) : null);
+            return new Broadcast(b.readUtf(256), b.readUtf(64), b.readVarInt(), b.readBoolean(), b.readDouble(), b.readDouble(),
+                    b.readDouble(), b.readDouble(), b.readVarInt(), b.readVarInt(), list(b, TEAM_LIMIT, Team::read),
+                    b.readBoolean() ? View.read(b) : null, b.readOptional(ControlStatus::read).orElse(null));
         }
     }
 

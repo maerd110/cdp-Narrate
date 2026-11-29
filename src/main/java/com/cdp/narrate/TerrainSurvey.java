@@ -61,12 +61,28 @@ final class TerrainSurvey {
     // deliveries so a moving camera can get its current tile early without duplicating it later.
     static final class Cursor {
         private static final int MAX_EARLY_TILES = 256;
+        private static final int FLOOR_SETTLE_TICKS = 10;
         private final Set<Long> sentAhead = new HashSet<>();
         private long next;
         private long pending = -1;
         private Integer ceiling;
         private UUID target;
         private boolean preferCamera;
+        private Integer displayedHeight;
+        private int candidateHeight, candidateSince;
+
+        int stableHeight(int height, int now) {
+            if (displayedHeight == null) {
+                displayedHeight = candidateHeight = height;
+                candidateSince = now;
+            } else if (height != candidateHeight) {
+                candidateHeight = height;
+                candidateSince = now;
+            } else if (height != displayedHeight && now - candidateSince >= FLOOR_SETTLE_TICKS) {
+                displayedHeight = height;
+            }
+            return displayedHeight;
+        }
 
         long request(int height, UUID cameraTarget, long focus, long count) {
             if (ceiling == null || ceiling != height) {
