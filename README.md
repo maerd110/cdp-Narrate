@@ -4,7 +4,7 @@
 
 ## 安装
 
-- Minecraft 1.20.1，Forge 47.4.0 至 48 之间，以及兼容的 codPattern 0.9.3b 和 TaCZ 1.1 或以上版本。
+- Minecraft 1.20.1，Forge 47.4.0 至 48 之间，以及兼容的 codPattern 0.9.19b 和 TaCZ 1.1 或以上版本。
 - **服务端必装。** 将 `cdp-Narrate` JAR 放入服务器的 `mods` 目录。装有本模组的客户端只能连接也装有本模组且解说协议兼容的服务器。
 - **客户端可选。** 普通玩家只装服务器要求的基础模组就能进服和参赛。需要使用解说席、转播界面和战术地图的玩家，在客户端的 `mods` 目录也放入与服务端相同版本的 `cdp-Narrate`。
 - 可选安装 `cdp-Killstreak` 1.11.4 或以上版本，以显示选手的连杀奖励状态和使用播报。 [cdp-Killstreak](https://github.com/maerd110/cdp-killstreak)
@@ -36,10 +36,10 @@
 
 ## 构建
 
-使用 Java 17 和项目自带的 Gradle Wrapper。将 `codpatternJar` 指向整合包中与该模组兼容的 `codpattern-0.9.3b.jar`。
+使用 Java 17 和项目自带的 Gradle Wrapper。将 `codpatternJar` 指向整合包中与该模组兼容的 `codpattern-0.9.19b.jar`。
 
 ```powershell
-.\gradlew.bat build "-PcodpatternJar=C:\path\to\codpattern-0.9.3b.jar"
+.\gradlew.bat build "-PcodpatternJar=C:\path\to\codpattern-0.9.19b.jar"
 ```
 
 Linux 和 macOS 可用 `./gradlew` 执行同一任务。构建产物位于 `build/libs/`。授权见 [GPL-3.0-only](LICENSE.txt)。
