@@ -16,7 +16,7 @@ public enum BroadcastOption {
     static {
         var builder = new ForgeConfigSpec.Builder();
         builder.push("broadcast");
-        for (var option : values()) option.setting = builder.define(option.key, option != HIGHLIGHT);
+        for (var option : values()) option.setting = builder.define(option.key, true);
         MAP_MODE = builder.defineEnum("map_mode", MapMode.OVERVIEW);
         builder.pop();
         SPEC = builder.build();

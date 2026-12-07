@@ -4,6 +4,6 @@
   "package": "com.cdp.narrate.mixin",
   "compatibilityLevel": "JAVA_17",
   "mixins": ["RosterSnapshotMixin", "RoomJoinMixin", "StreakNoticeMixin", "ControlResultMixin", "SndBombAudioMixin"],
-  "client": ["RoomScreenMixin", "RosterDisplayMixin", "GameRendererMixin", "HandRendererMixin", "TaCZAnimationTickMixin", "GunTuckHandlerMixin", "BroadcastOutlineMixin", "ModeHudContextMixin", "ControlHudScoresMixin", "SndHudScoresMixin", "SndEquipmentHudMixin", "SndCountdownMixin"],
+  "client": ["RoomScreenMixin", "RosterDisplayMixin", "GameRendererMixin", "HandRendererMixin", "TaCZAnimationTickMixin", "GunTuckHandlerMixin", "BroadcastOutlineMixin", "BroadcastOutlineColorMixin", "ModeHudContextMixin", "ControlHudScoresMixin", "SndHudScoresMixin", "SndEquipmentHudMixin", "SndCountdownMixin"],
   "injectors": { "defaultRequire": 1 }
 }
